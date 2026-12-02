@@ -1,0 +1,13 @@
+.git
+.env
+.env.*
+!.env.example
+.venv
+**/__pycache__
+.pytest_cache
+**/node_modules
+rag-ui/dist
+qdrant_storage
+**/qdrant_storage
+*.pdf
+*.log
