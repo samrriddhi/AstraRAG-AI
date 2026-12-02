@@ -21,3 +21,29 @@ def test_models_endpoint_returns_configured_model() -> None:
 
     assert response.status_code == 200
     assert response.json() == {"data": [settings.groq_model]}
+
+
+def test_upload_rejects_non_pdf() -> None:
+    response = client.post("/api/documents/upload", files={"file": ("notes.txt", b"hello", "text/plain")})
+    assert response.status_code == 415
+
+
+def test_upload_rejects_empty_pdf() -> None:
+    response = client.post("/api/documents/upload", files={"file": ("empty.pdf", b"", "application/pdf")})
+    assert response.status_code == 400
+
+
+def test_upload_rejects_invalid_pdf_header() -> None:
+    response = client.post("/api/documents/upload", files={"file": ("fake.pdf", b"not a PDF", "application/pdf")})
+    assert response.status_code == 415
+
+
+def test_chat_rejects_unknown_model() -> None:
+    response = client.post("/api/chat", json={"model": "unknown", "messages": []})
+    assert response.status_code == 400
+
+
+def test_chat_without_credentials(monkeypatch) -> None:
+    monkeypatch.setattr(settings, "groq_api_key", "")
+    response = client.post("/api/chat", json={"model": settings.groq_model, "messages": []})
+    assert response.status_code == 503
