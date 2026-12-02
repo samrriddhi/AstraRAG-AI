@@ -172,11 +172,25 @@ This script exercises the configured Groq chat model for each question. Agent to
 | `HOST` | API bind address | `127.0.0.1` |
 | `PORT` | API port | `8000` |
 
+## Container deployment (local/private)
+
+The Docker image packages both the React production build and the FastAPI API on the same origin. Copy `.env.example` to `.env` and configure a free-tier Groq key before starting.
+
+```sh
+docker compose up --build -d
+```
+
+Open http://127.0.0.1:8000. The Compose configuration binds only to loopback and uses a separate named volume for Qdrant. It does not import or overwrite an existing host Qdrant directory. Do not run `docker compose down -v` if you want to retain indexed documents.
+
+The service is intended for private access until authentication and HTTPS are configured. Never expose the unauthenticated API directly to the internet. No paid hosting or API plan is required for local use; free-tier quotas still apply.
+
+GitHub Actions runs backend unit tests, the frontend build and a Docker startup smoke test. Check the latest workflow result before treating a container build as verified.
+
 ## Known limitations / next steps
 
 - Add dedicated API and frontend automated tests for upload, streaming, and citation rendering.
 - Modernize legacy integration and end-to-end tests.
-- Reconcile Docker configuration with the current local-first Groq/Qdrant setup.
+- Verify the production container and its full ingestion/chat workflow.
 - Add authentication, persistent chat history, and deployment only when needed.
 
 ## License
