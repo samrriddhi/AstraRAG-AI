@@ -1,3 +1,10 @@
+FROM node:22-bookworm-slim AS frontend
+WORKDIR /ui
+COPY rag-ui/package.json rag-ui/package-lock.json ./
+RUN npm ci
+COPY rag-ui/ ./
+RUN npm run build
+
 FROM ghcr.io/astral-sh/uv:python3.13-bookworm-slim AS builder
 
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
@@ -36,6 +43,9 @@ ENV PATH="/app/.venv/bin:$PATH" HOST="0.0.0.0"
 
 # Local Qdrant storage is written under /app by default; keep it writable.
 RUN mkdir -p /app/qdrant_storage && chown -R app:app /app/qdrant_storage
+
+COPY --from=frontend --chown=app:app /ui/dist /app/frontend
+ENV ASTRA_FRONTEND_DIR=/app/frontend
 
 USER app
 
