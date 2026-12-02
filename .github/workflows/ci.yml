@@ -83,6 +83,6 @@ jobs:
         run: |
           docker run -d --name astrarag-ci -p 127.0.0.1:8000:8000 astrarag-ai:ci
           trap 'docker logs astrarag-ci; docker rm -f astrarag-ci' EXIT
-          curl --fail --retry 20 --retry-connrefused --retry-delay 2 http://127.0.0.1:8000/health
+          curl --fail --retry 30 --retry-all-errors --retry-delay 2 --max-time 5 http://127.0.0.1:8000/health
           curl --fail http://127.0.0.1:8000/ | grep -qi '<html'
           curl --fail http://127.0.0.1:8000/api/models
