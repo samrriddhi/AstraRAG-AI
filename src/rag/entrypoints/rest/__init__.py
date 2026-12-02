@@ -19,6 +19,7 @@ from typing import Any
 import uvicorn
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from rag.agent import Agent
 from rag.config import get_openai_embed, get_qdrant, settings
@@ -271,6 +272,12 @@ async def send_messages(data: Data, stream: bool = False):
             "response": buffer
         }
     )
+
+
+# Mount after API routes so the production UI shares the API origin.
+frontend_dir = os.environ.get("ASTRA_FRONTEND_DIR")
+if frontend_dir:
+    app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")
 
 
 def api() -> None:
