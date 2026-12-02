@@ -71,4 +71,11 @@ jobs:
         with:
           context: .
           push: false
+          load: true
           tags: astrarag-ai:ci
+
+      - name: Verify container starts and responds
+        run: |
+          docker run -d --name astrarag-ci -p 127.0.0.1:8000:8000 astrarag-ai:ci
+          trap 'docker logs astrarag-ci; docker rm -f astrarag-ci' EXIT
+          curl --fail --retry 20 --retry-connrefused --retry-delay 2 http://127.0.0.1:8000/health
