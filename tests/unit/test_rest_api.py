@@ -47,3 +47,11 @@ def test_chat_without_credentials(monkeypatch) -> None:
     monkeypatch.setattr(settings, "groq_api_key", "")
     response = client.post("/api/chat", json={"model": settings.groq_model, "messages": []})
     assert response.status_code == 503
+
+
+def test_private_instance_requires_authentication(monkeypatch) -> None:
+    monkeypatch.setenv("ASTRA_ACCESS_PASSWORD", "test-password")
+    assert client.get("/health").status_code == 200
+    assert client.get("/api/models").status_code == 401
+    assert client.get("/api/models", auth=("astra", "wrong")).status_code == 401
+    assert client.get("/api/models", auth=("astra", "test-password")).status_code == 200
