@@ -148,6 +148,9 @@ async def upload_document(file: UploadFile = File(...)) -> JSONResponse:
     if len(contents) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="PDF exceeds the 25 MB upload limit.")
 
+    if b"%PDF-" not in contents[:1024]:
+        raise HTTPException(status_code=415, detail="Invalid PDF file header.")
+
     temporary_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as temporary_file:
@@ -174,9 +177,10 @@ async def upload_document(file: UploadFile = File(...)) -> JSONResponse:
     except HTTPException:
         raise
     except Exception as exc:
+        logger.exception("PDF indexing failed.")
         raise HTTPException(
             status_code=500,
-            detail=f"Could not index PDF: {exc}",
+            detail="Could not index PDF. Check the server logs.",
         ) from exc
     finally:
         if temporary_path is not None:
@@ -255,8 +259,12 @@ async def send_messages(data: Data, stream: bool = False):
 
     buffer = ""
 
-    async for chunk in response:
-        buffer += chunk
+    try:
+        async for chunk in response:
+            buffer += chunk
+    except Exception as exc:
+        logger.exception("Chat generation failed.")
+        raise HTTPException(status_code=502, detail="Chat generation failed. Check API availability and quota.") from exc
 
     return JSONResponse(
         {
