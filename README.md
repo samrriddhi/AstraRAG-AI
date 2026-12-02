@@ -182,7 +182,7 @@ docker compose up --build -d
 
 Open http://127.0.0.1:8000. The Compose configuration binds only to loopback and uses a separate named volume for Qdrant. It does not import or overwrite an existing host Qdrant directory. Do not run `docker compose down -v` if you want to retain indexed documents.
 
-The service is intended for private access until authentication and HTTPS are configured. Never expose the unauthenticated API directly to the internet. No paid hosting or API plan is required for local use; free-tier quotas still apply.
+For private remote hosting, set a strong unique `ASTRA_ACCESS_PASSWORD` in `.env` (username `astra`) and configure HTTPS before exposing the service. HTTP Basic authentication protects the UI and API, except the liveness endpoint. It is not a multi-user account system. Never expose the unauthenticated API directly to the internet. No paid hosting or API plan is required for local use; free-tier quotas still apply.
 
 GitHub Actions runs backend unit tests, the frontend build and a Docker startup smoke test. Check the latest workflow result before treating a container build as verified.
 
