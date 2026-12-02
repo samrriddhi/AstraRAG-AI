@@ -10,6 +10,9 @@ import hashlib
 import json
 import logging
 import os
+import secrets
+import base64
+import binascii
 import tempfile
 from functools import lru_cache
 from collections.abc import AsyncGenerator
@@ -17,8 +20,9 @@ from pathlib import Path
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
 from rag.agent import Agent
 from rag.config import get_openai_embed, get_qdrant, settings
@@ -36,11 +40,36 @@ app = FastAPI(
 )
 
 
+@app.middleware("http")
+async def protect_private_instance(request: Request, call_next):
+    """Optional browser-compatible HTTP Basic authentication for private hosting."""
+    password = os.environ.get("ASTRA_ACCESS_PASSWORD", "")
+    if password and request.url.path != "/health":
+        authorization = request.headers.get("authorization", "")
+        valid = False
+        if authorization.startswith("Basic "):
+            try:
+                decoded = base64.b64decode(authorization[6:], validate=True)
+                username, separator, supplied = decoded.partition(b":")
+                valid = bool(separator) and secrets.compare_digest(username, b"astra") and secrets.compare_digest(supplied, password.encode("utf-8"))
+            except (ValueError, binascii.Error):
+                pass
+        if not valid:
+            return JSONResponse({"detail": "Authentication required."}, status_code=401, headers={"WWW-Authenticate": 'Basic realm="AstraRAG", charset="UTF-8"'})
+    return await call_next(request)
+
+
 class Data(BaseModel):
     """Request body for the chat endpoint."""
 
     model: str
     messages: Messages
+
+
+@app.get("/health")
+async def health_check() -> JSONResponse:
+    """Return a lightweight liveness response for deployment health checks."""
+    return JSONResponse({"status": "ok"})
 
 
 @app.get("/api/models")
@@ -142,6 +171,9 @@ async def upload_document(file: UploadFile = File(...)) -> JSONResponse:
     if len(contents) > MAX_UPLOAD_BYTES:
         raise HTTPException(status_code=413, detail="PDF exceeds the 25 MB upload limit.")
 
+    if b"%PDF-" not in contents[:1024]:
+        raise HTTPException(status_code=415, detail="Invalid PDF file header.")
+
     temporary_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as temporary_file:
@@ -168,9 +200,10 @@ async def upload_document(file: UploadFile = File(...)) -> JSONResponse:
     except HTTPException:
         raise
     except Exception as exc:
+        logger.exception("PDF indexing failed.")
         raise HTTPException(
             status_code=500,
-            detail=f"Could not index PDF: {exc}",
+            detail="Could not index PDF. Check the server logs.",
         ) from exc
     finally:
         if temporary_path is not None:
@@ -249,14 +282,24 @@ async def send_messages(data: Data, stream: bool = False):
 
     buffer = ""
 
-    async for chunk in response:
-        buffer += chunk
+    try:
+        async for chunk in response:
+            buffer += chunk
+    except Exception as exc:
+        logger.exception("Chat generation failed.")
+        raise HTTPException(status_code=502, detail="Chat generation failed. Check API availability and quota.") from exc
 
     return JSONResponse(
         {
             "response": buffer
         }
     )
+
+
+# Mount after API routes so the production UI shares the API origin.
+frontend_dir = os.environ.get("ASTRA_FRONTEND_DIR")
+if frontend_dir:
+    app.mount("/", StaticFiles(directory=frontend_dir, html=True), name="frontend")
 
 
 def api() -> None:

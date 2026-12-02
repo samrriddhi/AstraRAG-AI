@@ -18,7 +18,7 @@ A local-first document question-answering application built with retrieval-augme
 - Streaming chat errors are logged by the API and surfaced to the chat UI.
 - React + Vite chat interface with Markdown-rendered answers.
 - Browser-based PDF upload and local ingestion into the configured Qdrant collection (25 MB per file).
-- Retrieval abstention when no indexed content is returned.
+- Deterministic abstention for requests requiring unavailable live information or private account access, plus document-grounded abstention when retrieval has no supporting content.
 
 ## Architecture
 
@@ -128,7 +128,37 @@ After labelling at least one relevant chunk ID per query, run from the repositor
 uv run python scripts/evaluate_retrieval.py
 ```
 
-The runner uses the configured local embedding model and Qdrant collection, retrieves the top five chunks with hybrid search, prints the retrieved and relevant IDs, and reports Precision@5, Recall@5, and MRR. The starter file intentionally has empty labels, so it will stop with a helpful message until the labels are supplied. Do not treat unlabelled or example questions as an evaluation score.
+The runner uses the configured local embedding model and Qdrant collection to compare dense, sparse (BM25), and hybrid retrieval. It evaluates hybrid candidate pools of 5, 10, and 20 while keeping the final result count at five, then reports Precision@5, Recall@5, and MRR for each configuration. The current dataset contains 19 manually labelled questions based on the indexed ocean document. Treat the labels as an initial benchmark and inspect chunk text before extending or changing them.
+
+Initial local baseline (19 queries):
+
+| Strategy | Precision@5 | Recall@5 | MRR |
+|---|---:|---:|---:|
+| Dense | 0.2316 | 0.9474 | 1.0000 |
+| Sparse (BM25) | 0.2526 | 1.0000 | 0.9737 |
+| Hybrid, prefetch 5 | 0.2526 | 1.0000 | 1.0000 |
+| Hybrid, prefetch 10 | 0.2526 | 1.0000 | 1.0000 |
+| Hybrid, prefetch 20 | 0.2526 | 1.0000 | 1.0000 |
+
+On this dataset, larger hybrid candidate pools did not improve the measured metrics. The agent's default hybrid retrieval returns five chunks, so prefetch 5 is the measured baseline with the least candidate retrieval work. These scores describe this small labelled dataset only; they are not a general guarantee of retrieval quality.
+
+### Answer-quality evaluation (Phase 2B)
+
+The answer-quality runner exercises the actual RAG agent against the local Qdrant index and configured chat model:
+
+```powershell
+# Run a small smoke test first (3 model calls)
+uv run python scripts/evaluate_answer_quality.py --limit 3
+
+# Run the full answer-quality dataset (22 model calls)
+uv run python scripts/evaluate_answer_quality.py
+```
+
+The dataset is `data/evaluation/answer_quality_dataset.json`. It contains 19 answerable questions and 3 questions expected to be outside the indexed knowledge base. The runner records each generated answer, retrieved chunk IDs, parsed source/page/chunk citations, whether citations refer to chunks retrieved during that answer, and a simple abstention-language check. It writes the detailed results to `data/evaluation/answer_quality_report.json`.
+
+This script exercises the configured Groq chat model for each question. Agent tool-calling can require multiple model requests per question, so the run may consume API quota or incur charges according to the account's Groq plan. Start with `--limit 3` before running the full set. It does not upload, delete, or modify Qdrant points.
+
+**Important evaluation limitation:** citation validity and abstention are automatic heuristics, not a semantic correctness judge. Review the generated answers against the source PDF before claiming answer accuracy, completeness, or groundedness. The report marks every case for manual review. The three unanswerable prompts cover live weather, private bank-account balance, and latest stock price. Requests requiring live external information or private account access are rejected before retrieval because this local RAG app has no live-data or financial-account integrations.
 
 ## Configuration
 
@@ -142,11 +172,25 @@ The runner uses the configured local embedding model and Qdrant collection, retr
 | `HOST` | API bind address | `127.0.0.1` |
 | `PORT` | API port | `8000` |
 
+## Container deployment (local/private)
+
+The Docker image packages both the React production build and the FastAPI API on the same origin. Copy `.env.example` to `.env` and configure a free-tier Groq key before starting.
+
+```sh
+docker compose up --build -d
+```
+
+Open http://127.0.0.1:8000. The Compose configuration binds only to loopback and uses a separate named volume for Qdrant. It does not import or overwrite an existing host Qdrant directory. Do not run `docker compose down -v` if you want to retain indexed documents.
+
+For private remote hosting, set a strong unique `ASTRA_ACCESS_PASSWORD` in `.env` (username `astra`) and configure HTTPS before exposing the service. HTTP Basic authentication protects the UI and API, except the liveness endpoint. It is not a multi-user account system. Never expose the unauthenticated API directly to the internet. No paid hosting or API plan is required for local use; free-tier quotas still apply.
+
+GitHub Actions runs backend unit tests, the frontend build and a Docker startup smoke test. Check the latest workflow result before treating a container build as verified.
+
 ## Known limitations / next steps
 
 - Add dedicated API and frontend automated tests for upload, streaming, and citation rendering.
 - Modernize legacy integration and end-to-end tests.
-- Reconcile Docker configuration with the current local-first Groq/Qdrant setup.
+- Verify the production container and its full ingestion/chat workflow.
 - Add authentication, persistent chat history, and deployment only when needed.
 
 ## License
