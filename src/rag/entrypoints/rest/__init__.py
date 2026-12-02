@@ -10,6 +10,9 @@ import hashlib
 import json
 import logging
 import os
+import secrets
+import base64
+import binascii
 import tempfile
 from functools import lru_cache
 from collections.abc import AsyncGenerator
@@ -17,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 import uvicorn
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, HTTPException, UploadFile, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
@@ -35,6 +38,25 @@ app = FastAPI(
     description="Document-based question answering using RAG.",
     version="1.0.0",
 )
+
+
+@app.middleware("http")
+async def protect_private_instance(request: Request, call_next):
+    """Optional browser-compatible HTTP Basic authentication for private hosting."""
+    password = os.environ.get("ASTRA_ACCESS_PASSWORD", "")
+    if password and request.url.path != "/health":
+        authorization = request.headers.get("authorization", "")
+        valid = False
+        if authorization.startswith("Basic "):
+            try:
+                decoded = base64.b64decode(authorization[6:], validate=True)
+                username, separator, supplied = decoded.partition(b":")
+                valid = bool(separator) and secrets.compare_digest(username, b"astra") and secrets.compare_digest(supplied, password.encode("utf-8"))
+            except (ValueError, binascii.Error):
+                pass
+        if not valid:
+            return JSONResponse({"detail": "Authentication required."}, status_code=401, headers={"WWW-Authenticate": 'Basic realm="AstraRAG", charset="UTF-8"'})
+    return await call_next(request)
 
 
 class Data(BaseModel):
