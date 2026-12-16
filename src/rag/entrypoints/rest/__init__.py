@@ -163,7 +163,17 @@ def _prepare_pdf(path: Path, filename: str) -> tuple[list[dict[str, Any]], list[
     from docling.document_converter import DocumentConverter
     from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
 
-    converted = DocumentConverter().convert(str(path))
+    if os.name == "nt":
+        from docling.backend.pypdfium2_backend import PyPdfiumDocumentBackend
+        from docling.datamodel.base_models import InputFormat
+        from docling.document_converter import PdfFormatOption
+
+        converter = DocumentConverter(format_options={
+            InputFormat.PDF: PdfFormatOption(backend=PyPdfiumDocumentBackend)
+        })
+    else:
+        converter = DocumentConverter()
+    converted = converter.convert(str(path))
     # Context headings are added after chunking, so enforce the limit again
     # on the final text that will actually be sent to the embedding model.
     chunker = HybridChunker(max_tokens=CHUNK_TOKEN_LIMIT)
@@ -283,6 +293,19 @@ async def local_passages(question: str) -> AsyncGenerator[str, None]:
                f'Chunk ID: {data["chunk_id"]}]\n\n')
 
 
+async def cited_response(agent: Agent, messages) -> AsyncGenerator[str, None]:
+    """Expose a sole retrieval result separately from model-authored citations."""
+    parts = []
+    async for fragment in agent.generate(messages):
+        parts.append(fragment)
+        yield fragment
+    references = getattr(agent, "references", set())
+    if parts and len(references) == 1:
+        reference = next(iter(references))
+        if reference not in "".join(parts):
+            yield "\n\nRetrieved passage (check relevance): " + reference
+
+
 @app.post("/api/chat")
 async def send_messages(data: Data, stream: bool = False):
     """Generate an answer using the AstraRAG agent.
@@ -329,7 +352,7 @@ async def send_messages(data: Data, stream: bool = False):
         agent = Agent(model=data.model)
         messages = data.messages.model_dump(exclude_none=True)
         messages.insert(0, {"role": "system", "content": agent.system})
-        response = agent.generate(messages)
+        response = cited_response(agent, messages)
 
     if stream:
 

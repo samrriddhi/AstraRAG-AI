@@ -112,3 +112,28 @@ def test_password_loaded_from_dotenv(tmp_path, monkeypatch):
     monkeypatch.setattr(rest, "settings", Settings(_env_file=env))
     assert client.get("/api/models").status_code == 401
     assert client.get("/api/models", auth=("astra", "local-fixture")).status_code == 200
+
+
+async def test_retrieved_reference_is_separate_and_unambiguous():
+    from rag.entrypoints.rest import cited_response
+
+    ref = "[Source: sample.pdf, Page: 1, Chunk ID: 12]"
+
+    class Model:
+        references = {ref}
+        answer = "Orchid"
+
+        async def generate(self, messages):
+            yield self.answer
+
+    model = Model()
+
+    async def answer():
+        return "".join([part async for part in cited_response(model, [])])
+
+    assert await answer() == "Orchid\n\nRetrieved passage (check relevance): " + ref
+    model.answer += ref
+    assert await answer() == model.answer
+    model.answer = "Not enough information"
+    model.references.add("another result")
+    assert await answer() == model.answer

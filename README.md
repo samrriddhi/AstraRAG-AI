@@ -209,3 +209,9 @@ uv run python scripts/inspect_retrieval.py
 ```
 
 This prints the top five hybrid-search results for each question in the evaluation dataset, including rank, chunk ID, source, page, score, and full chunk text. Use the question and displayed text to decide which chunk IDs genuinely answer it, then update `relevant_chunk_ids` in `data/evaluation/retrieval_dataset.json`. Do not label every result as irrelevant merely because it was not the first result.
+
+## Live Windows verification
+
+On Windows, Docling uses its PDFium backend so that the native docling-parse extension is optional. Docling still performs layout analysis and hybrid chunking. Leave ASTRA_PDF_MODE set to docling, configure GROQ_API_KEY privately and start the application. Select the configured Groq model and upload tests/e2e/sample.pdf. Ask for the launch code name with a citation. Check for Orchid and inspect page 1. Only use documents you can send to the provider.
+
+Generated citations can vary. When exactly one passage was retrieved and its full reference is missing, the API labels that passage separately. This identifies retrieval provenance and does not establish that every generated claim follows from the passage.
