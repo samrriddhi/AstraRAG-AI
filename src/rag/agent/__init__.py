@@ -63,7 +63,7 @@ class Agent:
 SOURCE ATTRIBUTION RULES:
 
 1. Answer document questions using retrieved document content.
-2. Cite the filename and CHUNK_ID supplied in retrieved context.
+2. Copy the relevant REFERENCE exactly, including brackets and punctuation.
 3. When page metadata is available, cite using: [Source: filename, Page: page number, Chunk ID: id].
 4. If page metadata is unavailable, cite using: [Source: filename, Chunk ID: id].
 5. Never invent filenames, chunk IDs, page numbers, or quotations.
@@ -83,6 +83,7 @@ SOURCE ATTRIBUTION RULES:
         _embed: OptionalEmbed = None,
     ) -> None:
         self.model = model
+        self.references: set[str] = set()
         self.chat = _chat or config.get_openai_chat()
         self.search = _search or config.get_qdrant()
         self.embed = _embed or config.get_openai_embed()
@@ -132,8 +133,7 @@ SOURCE ATTRIBUTION RULES:
         )
         return self._build_template(results)
 
-    @staticmethod
-    def _build_template(results: list[SearchResult]) -> str:
+    def _build_template(self, results: list[SearchResult]) -> str:
         """Format retrieved chunks with source metadata."""
         if not results:
             return "NO_RELEVANT_DOCUMENT_CONTENT_FOUND"
@@ -148,8 +148,14 @@ SOURCE ATTRIBUTION RULES:
             source = data.get("source", "Unknown source")
             chunk_id = data.get("chunk_id", "Unknown chunk ID")
             score = result.get("score", "Unavailable")
+            pages = ", ".join(map(str, data.get("pages", [])))
+            suffix = f", Page: {pages}" if pages else ""
+            reference = f"[Source: {source}{suffix}, Chunk ID: {chunk_id}]"
+            if data.get("source") and data.get("chunk_id") and "]" not in str(source):
+                self.references.add(reference)
             formatted_results.append(
                 f"<DOCUMENT_CHUNK number='{index}'>\n"
+                f"<REFERENCE>{reference}</REFERENCE>\n"
                 f"<SOURCE>{source}</SOURCE>\n"
                 f"<CHUNK_ID>{chunk_id}</CHUNK_ID>\n"
                 f"<PAGES>{', '.join(str(page) for page in data.get('pages', [])) or 'Unavailable'}</PAGES>\n"
@@ -179,6 +185,7 @@ SOURCE ATTRIBUTION RULES:
         **kwargs: Any,
     ) -> AsyncGenerator[str, None]:
         """Generate an answer, executing at most MAX_TOOL_ROUNDS tool cycles."""
+        self.references.clear()
         latest_user_message = next(
             (message for message in reversed(messages) if message.get("role") == "user"),
             None,
