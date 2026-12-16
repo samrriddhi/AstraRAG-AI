@@ -17,6 +17,8 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    astra_access_password: str = Field(default="", repr=False)
+    astra_pdf_mode: str = "docling"
     qdrant_collection: str = "astra-rag"
     qdrant_local_path: str = "./qdrant_storage"
 

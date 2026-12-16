@@ -33,6 +33,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 
 FROM python:3.13-slim-bookworm
 
+RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 libgl1 libglib2.0-0 && rm -rf /var/lib/apt/lists/*
+
 # Create the runtime user before assigning ownership of the application files.
 RUN useradd --create-home --uid 10001 app
 

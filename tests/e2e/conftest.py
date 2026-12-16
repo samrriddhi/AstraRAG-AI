@@ -1,7 +1,1 @@
-import pytest
-from testcontainers.compose import DockerCompose
-
-@pytest.fixture(scope="module")
-def compose():
-    with DockerCompose(".") as compose:
-        yield compose
+"""API and CLI contract checks run without Docker."""

@@ -6,6 +6,8 @@ and document-based question answering.
 """
 
 import asyncio
+import threading
+from uuid import UUID
 import hashlib
 import json
 import logging
@@ -43,7 +45,7 @@ app = FastAPI(
 @app.middleware("http")
 async def protect_private_instance(request: Request, call_next):
     """Optional browser-compatible HTTP Basic authentication for private hosting."""
-    password = os.environ.get("ASTRA_ACCESS_PASSWORD", "")
+    password = os.environ.get("ASTRA_ACCESS_PASSWORD", settings.astra_access_password)
     if password and request.url.path != "/health":
         authorization = request.headers.get("authorization", "")
         valid = False
@@ -72,12 +74,16 @@ async def health_check() -> JSONResponse:
     return JSONResponse({"status": "ok"})
 
 
+LOCAL = "Local passage search"
+pdf_lock = threading.Lock()
+
+
 @app.get("/api/models")
 async def get_models() -> JSONResponse:
-    """Return the configured Groq model."""
+    """Offer local retrieval and optionally configured generation."""
     return JSONResponse(
         {
-            "data": [settings.groq_model]
+            "data": ([settings.groq_model] if settings.groq_api_key else []) + [LOCAL]
         }
     )
 
@@ -131,6 +137,29 @@ def _extract_chunk_pages(chunk: Any) -> list[int]:
 
 def _prepare_pdf(path: Path, filename: str) -> tuple[list[dict[str, Any]], list[list[float]]]:
     """Convert, chunk, and embed a PDF using local models."""
+    if settings.astra_pdf_mode == "text":
+        import pypdfium2 as pdfium
+
+        # PDFium requires serialized access across threads.
+        chunks = []
+        with pdf_lock, pdfium.PdfDocument(str(path)) as pdf:
+            for number in range(len(pdf)):
+                page = pdf[number]
+                try:
+                    text = page.get_textpage().get_text_bounded().strip()
+                    words = text.split()
+                    for offset in range(0, len(words), 140):
+                        chunks.append(dict(content=" ".join(words[offset:offset+160]),
+                                           source=filename, pages=[number + 1]))
+                        if offset + 160 >= len(words):
+                            break
+                finally:
+                    page.close()
+        if not chunks:
+            raise HTTPException(422, "No readable text. Try Docling mode for scans.")
+        encoder = get_openai_embed().embedder
+        return chunks, [v.tolist() for v in encoder.embed([c["content"] for c in chunks])]
+
     from docling.document_converter import DocumentConverter
     from docling_core.transforms.chunker.hybrid_chunker import HybridChunker
 
@@ -211,6 +240,49 @@ async def upload_document(file: UploadFile = File(...)) -> JSONResponse:
         await file.close()
 
 
+@app.get("/api/evidence/{chunk_id}")
+async def evidence(chunk_id: UUID | int, source: str):
+    """Only return indexed text when both the point and source match."""
+    index = get_qdrant()
+    point = str(chunk_id) if isinstance(chunk_id, UUID) else chunk_id
+    if isinstance(point, int) and not 0 <= point < 2**64:
+        raise HTTPException(422, "Invalid point ID.")
+    missing = HTTPException(404, "Citation unavailable in the current index.")
+    if not await index.qdrant.collection_exists(index.collection):
+        raise missing
+    records = await index.qdrant.retrieve(
+        collection_name=index.collection, ids=[point],
+        with_payload=True, with_vectors=False,
+    )
+    payload = records[0].payload if records else None
+    if not payload or payload.get("source") != source:
+        raise missing
+    return JSONResponse(
+        {"content": payload["content"], "pages": payload.get("pages", [])},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+async def local_passages(question: str) -> AsyncGenerator[str, None]:
+    """Retrieve exact passages without invoking a chat provider."""
+    index = get_qdrant()
+    if not await index.qdrant.collection_exists(index.collection):
+        yield "Upload a PDF before searching."
+        return
+    vector = await get_openai_embed().generate_embedding(question)
+    hits = await index.hybrid_search(query=vector, keywords=[question], limit=3)
+    if not hits:
+        yield "No passages found."
+        return
+    yield "Closest indexed passages. Check the source for relevance.\n\n"
+    for hit in hits:
+        data = hit["data"]
+        pages = ", ".join(map(str, data.get("pages", [])))
+        suffix = f", Page: {pages}" if pages else ""
+        yield (f'{data["content"]}\n[Source: {data["source"]}{suffix}, '
+               f'Chunk ID: {data["chunk_id"]}]\n\n')
+
+
 @app.post("/api/chat")
 async def send_messages(data: Data, stream: bool = False):
     """Generate an answer using the AstraRAG agent.
@@ -226,13 +298,13 @@ async def send_messages(data: Data, stream: bool = False):
         A JSON response or a server-sent event stream.
     """
 
-    if data.model != settings.groq_model:
+    if data.model not in (LOCAL, settings.groq_model):
         raise HTTPException(
             status_code=400,
             detail="The requested model is not configured for this application.",
         )
 
-    if not settings.groq_api_key:
+    if data.model != LOCAL and not settings.groq_api_key:
         raise HTTPException(
             status_code=503,
             detail="GROQ_API_KEY is not configured. Add it to your local .env file.",
@@ -244,23 +316,20 @@ async def send_messages(data: Data, stream: bool = False):
             detail="At least one conversation message is required.",
         )
 
-    agent = Agent(model=data.model)
-
-    # Convert the incoming Pydantic messages to a Python list.
-    messages = data.messages.model_dump(exclude_none=True)
-
-    # Ensure the AstraRAG system prompt is included.
-    if not messages or messages[0].get("role") != "system":
-        messages.insert(
-            0,
-            {
-                "role": "system",
-                "content": agent.system,
-            },
-        )
-
-    # Generate the response through the RAG agent.
-    response = agent.generate(messages)
+    for i, item in enumerate(data.messages.root):
+        expected = "user" if i % 2 == 0 else "assistant"
+        if (item.role != expected or getattr(item, "tool_calls", None)
+                or not (item.content or "").strip()):
+            raise HTTPException(422, "Expected alternating user and assistant text.")
+    if data.messages.root[-1].role != "user":
+        raise HTTPException(422, "The final message must be a question.")
+    if data.model == LOCAL:
+        response = local_passages(data.messages.root[-1].content)
+    else:
+        agent = Agent(model=data.model)
+        messages = data.messages.model_dump(exclude_none=True)
+        messages.insert(0, {"role": "system", "content": agent.system})
+        response = agent.generate(messages)
 
     if stream:
 

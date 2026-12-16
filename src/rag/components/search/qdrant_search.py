@@ -123,6 +123,19 @@ class QdrantSearch:
                 )
             )
 
+        dimension = len(dense_vectors[0])
+        if not dimension or any(len(v) != dimension for v in dense_vectors):
+            raise ValueError("Embedding dimensions must be consistent and nonzero.")
+        if not await self.qdrant.collection_exists(self.collection):
+            await self.qdrant.create_collection(
+                collection_name=self.collection,
+                vectors_config={self.dense_index: models.VectorParams(
+                    size=dimension, distance=models.Distance.COSINE
+                )},
+                sparse_vectors_config={self.sparse_index: models.SparseVectorParams(
+                    modifier=models.Modifier.IDF
+                )},
+            )
         await self.qdrant.upsert(
             collection_name=self.collection,
             points=points,

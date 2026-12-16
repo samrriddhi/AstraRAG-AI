@@ -4,6 +4,7 @@ import { Streamdown } from 'streamdown';
 interface Message {
   id: string;
   content: string;
+  plain?: boolean;
   role: 'user' | 'assistant';
 }
 
@@ -58,8 +59,50 @@ function parseSseEvent(event: string): string | null {
   return null;
 }
 
+const historyKey = 'astra:conversation:v1';
+
+function restore(): Message[] | null {
+  try {
+    const rows = JSON.parse(localStorage.getItem(historyKey) ?? 'null');
+    if (Array.isArray(rows) && rows.length % 2 === 0 && rows.every((m, i) =>
+      typeof m?.id === 'string' && typeof m.content === 'string' && m.content.trim() &&
+      m.role === (i % 2 ? 'assistant' : 'user'))) return rows;
+  } catch { return null; }
+  return null;
+}
+
+function Evidence({ citation }: { citation: Citation }) {
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function inspect() {
+    if (text) { setText(''); return; }
+    setBusy(true);
+    try {
+      const query = new URLSearchParams({ source: citation.source });
+      const response = await fetch('/api/evidence/' + encodeURIComponent(citation.chunkId) + '?' + query);
+      if (!response.ok) throw new Error();
+      const data: { pages: number[]; content: string } = await response.json();
+      const mismatch = citation.pages.some(page => !data.pages.map(String).includes(page));
+      setText((mismatch ? 'Cited page differs from index. ' : '') +
+        'Indexed pages: ' + (data.pages.join(', ') || 'unknown') + '\n' + data.content);
+    } catch {
+      setText('Cannot confirm this citation against the current index.');
+    } finally { setBusy(false); }
+  }
+  return <>
+    <button type="button" className="mt-2 underline" onClick={inspect} disabled={busy}>
+      {busy ? 'Checking...' : text ? 'Close passage' : 'Inspect passage'}
+    </button>
+    {text && <blockquote className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap border-l-2 pl-3 text-sm">{text}</blockquote>}
+  </>;
+}
+
 export default function ChatBot() {
-  const [messages, setMessages] = useState<Message[]>([]);
+  const [initial] = useState(restore);
+  const [remember, setRemember] = useState(initial !== null);
+  const [messages, setMessages] = useState<Message[]>(initial ?? []);
+  const [failure, setFailure] = useState('');
+  const [storageError, setStorageError] = useState('');
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -67,6 +110,15 @@ export default function ChatBot() {
   const [models, setModels] = useState<string[]>([]);
   const [selectedModel, setSelectedModel] = useState('');
   const [modelError, setModelError] = useState('');
+  useEffect(() => {
+    if (isLoading) return;
+    try {
+      if (remember) localStorage.setItem(historyKey, JSON.stringify(messages.slice(-40)));
+      else localStorage.removeItem(historyKey);
+      setStorageError('');
+    } catch { setStorageError('Browser storage unavailable. Clear site data to remove stored chats.'); }
+  }, [remember, messages, isLoading]);
+
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -83,7 +135,11 @@ export default function ChatBot() {
         const data: { data?: string[] } = await response.json();
         const availableModels = Array.isArray(data.data) ? data.data : [];
         setModels(availableModels);
-        setSelectedModel(availableModels[0] ?? '');
+        const local = 'Local passage search';
+        const previous = initial?.at(-1);
+        const selected = previous?.plain && availableModels.includes(local) ? local : availableModels[0];
+        if (previous && Boolean(previous.plain) !== (selected === local)) setMessages([]);
+        setSelectedModel(selected ?? '');
         if (availableModels.length === 0) {
           setModelError('No chat model is configured on the backend.');
         }
@@ -97,7 +153,7 @@ export default function ChatBot() {
 
     void fetchModels();
     return () => controller.abort();
-  }, []);
+  }, [initial]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -138,7 +194,7 @@ export default function ChatBot() {
   const handleSendMessage = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const text = input.trim();
-    if (!text || isLoading || !selectedModel) return;
+    if (!text || isLoading || isUploading || !selectedModel) return;
 
     const userMessage: Message = {
       id: crypto.randomUUID(),
@@ -149,9 +205,11 @@ export default function ChatBot() {
       id: crypto.randomUUID(),
       content: '',
       role: 'assistant',
+      plain: selectedModel === 'Local passage search',
     };
     const conversation = [...messages, userMessage];
 
+    setFailure('');
     setMessages([...conversation, assistantMessage]);
     setInput('');
     setIsLoading(true);
@@ -176,8 +234,10 @@ export default function ChatBot() {
       const decoder = new TextDecoder();
       let buffer = '';
 
+      let answer = "";
       const appendContent = (content: string) => {
         if (!content) return;
+        answer += content;
         setMessages((current) =>
           current.map((message) =>
             message.id === assistantMessage.id
@@ -214,16 +274,13 @@ export default function ChatBot() {
         const content = parseSseEvent(buffer);
         if (content) appendContent(content);
       }
+      if (!answer.trim()) throw new Error('Empty response. Please retry.');
     } catch (error) {
       const message =
         error instanceof Error ? error.message : 'Unexpected chat error.';
-      setMessages((current) =>
-        current.map((item) =>
-          item.id === assistantMessage.id
-            ? { ...item, content: `Error: ${message}` }
-            : item,
-        ),
-      );
+      setMessages(messages);
+      setInput(text);
+      setFailure(message);
     } finally {
       setIsLoading(false);
     }
@@ -240,7 +297,7 @@ export default function ChatBot() {
           <select
             id="model-select"
             value={selectedModel}
-            onChange={(event) => setSelectedModel(event.target.value)}
+            onChange={(event) => { if (!messages.length || window.confirm('Switch models and clear this conversation?')) { setSelectedModel(event.target.value); setMessages([]); setFailure(''); } }}
             disabled={isLoading || models.length === 0}
             className="min-w-0 flex-1 rounded bg-primary-foreground px-3 py-2 text-sm text-primary disabled:opacity-50"
           >
@@ -263,6 +320,13 @@ export default function ChatBot() {
           </label>
           {uploadStatus && <p className="text-xs" role="status">{uploadStatus}</p>}
         </div>
+        <div className="flex flex-wrap items-center gap-4 text-xs">
+          <label><input type="checkbox" checked={remember} disabled={isLoading}
+            onChange={e => setRemember(e.target.checked)} /> Save last 20 exchanges on this browser</label>
+          <button type="button" disabled={isLoading} className="underline"
+            onClick={() => { setMessages([]); setInput(''); setFailure(''); }}>Clear chat</button>
+        </div>
+        {storageError && <p role="alert">{storageError}</p>}
       </header>
 
       <main className="flex-1 space-y-3 overflow-y-auto px-6 py-4">
@@ -289,7 +353,7 @@ export default function ChatBot() {
               {message.content ? (
                 message.role === 'assistant' ? (
                   <>
-                    <Streamdown>{message.content}</Streamdown>
+                    {message.plain ? message.content : <Streamdown>{message.content}</Streamdown>}
                     {extractCitations(message.content).length > 0 && (
                       <section
                         aria-label="Sources"
@@ -314,6 +378,7 @@ export default function ChatBot() {
                                 {' · '}
                                 Chunk {citation.chunkId}
                               </span>
+                              <Evidence citation={citation} />
                             </li>
                           ))}
                         </ul>
@@ -330,6 +395,7 @@ export default function ChatBot() {
         <div ref={messagesEndRef} />
       </main>
 
+      {failure && <p className="px-6 py-2 text-sm" role="alert">{failure}</p>}
       <form
         onSubmit={handleSendMessage}
         className="flex gap-2 border-t border-border bg-card px-6 py-4"
@@ -344,7 +410,7 @@ export default function ChatBot() {
         />
         <button
           type="submit"
-          disabled={isLoading || !input.trim() || !selectedModel}
+          disabled={isLoading || isUploading || !input.trim() || !selectedModel}
           className="rounded-full bg-primary px-6 py-2 font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
         >
           Send
