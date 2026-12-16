@@ -1,3 +1,4 @@
+from click import unstyle
 from typer.testing import CliRunner
 from rag.entrypoints.cli import app
 
@@ -5,4 +6,4 @@ from rag.entrypoints.cli import app
 def test_cli_help():
     result = CliRunner().invoke(app, ["--help"])
     assert result.exit_code == 0
-    assert "--model" in result.stdout
+    assert "--model" in unstyle(result.stdout)
