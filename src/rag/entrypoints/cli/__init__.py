@@ -10,6 +10,7 @@ from typing import Annotated
 from typer import Exit, Option, Typer
 
 from rag.agent import Agent
+from rag.config import settings
 from rag.types import Messages
 
 from .tui import ChatUI
@@ -19,7 +20,7 @@ app = Typer()
 
 @app.command()
 def chat(  # pragma: no cover
-    model: Annotated[str, Option("-m", "--model", help="The LLM to use")] = "mock",
+    model: Annotated[str, Option("-m", "--model", help="The LLM to use")] = settings.groq_model,
 ) -> None:
     """Start an interactive chat session with a RAG LLM."""
     agent = Agent(model=model)

@@ -3,7 +3,7 @@ import random
 
 async def test_hybrid_search(docs: list[str], qdrant_search):
     result = await qdrant_search.hybrid_search(
-        query=[random.uniform(0.0, 1.0) for _ in range(1536)],
+        query=[random.uniform(0.0, 1.0) for _ in range(384)],
         keywords=["dogs", "cats", "cars"],
         limit=3,
     )
@@ -18,7 +18,7 @@ async def test_hybrid_search(docs: list[str], qdrant_search):
 
 async def test_semantic_search(docs: list[str], qdrant_search):
     result = await qdrant_search.semantic_search(
-        query=[random.uniform(0.0, 1.0) for _ in range(1536)],
+        query=[random.uniform(0.0, 1.0) for _ in range(384)],
         limit=3,
     )
 

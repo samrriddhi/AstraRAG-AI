@@ -28,6 +28,9 @@ class FakeQdrantClient:
         self.deleted = []
         self.fail_upsert = fail_upsert
 
+    async def collection_exists(self, name):
+        return True
+
     async def upsert(self, **kwargs):
         if self.fail_upsert:
             raise RuntimeError("simulated upsert failure")

@@ -1,7 +1,7 @@
 [project]
 name = "rag"
 version = "0.1.0"
-description = "Add your description here"
+description = "AstraRAG document search and cited question answering"
 readme = "README.md"
 authors = [{ name = "ajac-zero", email = "ajcardoza2000@gmail.com" }]
 requires-python = ">=3.13"
@@ -16,6 +16,7 @@ dependencies = [
   "litellm>=1.96.2",
   "openai>=1.61.1",
   "pydantic-settings>=2.7.1",
+  "pypdfium2",
   "pyjwt>=2.13.0",
   "qdrant-client[fastembed]>=1.13.2",
   "redis>=8.1.0",

@@ -20,7 +20,7 @@ def test_models_endpoint_returns_configured_model() -> None:
     response = client.get("/api/models")
 
     assert response.status_code == 200
-    assert response.json() == {"data": [settings.groq_model]}
+    assert response.json()['data'] == ([settings.groq_model] if settings.groq_api_key else []) + ['Local passage search']
 
 
 def test_upload_rejects_non_pdf() -> None:
@@ -100,3 +100,15 @@ def test_chat_json_and_stream_without_network(monkeypatch) -> None:
     assert response.headers["content-type"].startswith("text/event-stream")
     assert 'data: "Hello"' in response.text
     assert 'data: " world"' in response.text
+
+
+def test_password_loaded_from_dotenv(tmp_path, monkeypatch):
+    from rag.config import Settings
+    from rag.entrypoints import rest
+
+    monkeypatch.delenv("ASTRA_ACCESS_PASSWORD", raising=False)
+    env = tmp_path / ".env"
+    env.write_text("ASTRA_ACCESS_PASSWORD=local-fixture")
+    monkeypatch.setattr(rest, "settings", Settings(_env_file=env))
+    assert client.get("/api/models").status_code == 401
+    assert client.get("/api/models", auth=("astra", "local-fixture")).status_code == 200

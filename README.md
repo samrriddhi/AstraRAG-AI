@@ -2,7 +2,7 @@
 
 A local-first document question-answering application built with retrieval-augmented generation (RAG). It indexes documents into Qdrant and answers questions using retrieved passages, with source and chunk citations.
 
-> **Development status:** Phase 1 local-first RAG functionality is implemented, including PDF ingestion, hybrid retrieval, page-aware source citations, duplicate-upload prevention, and streaming error handling. Run the unit tests and frontend production build before considering the current branch release-ready.
+> **Try it without a chat API key.** Set `ASTRA_PDF_MODE=text` in `.env`, leave `GROQ_API_KEY` blank and start the API and UI below. Upload `tests/e2e/sample.pdf`, ask "What is the launch code name?" and select **Inspect passage**. Page 1 contains Orchid. Initial embedding model downloads need internet access.
 
 ## Current capabilities
 
@@ -48,7 +48,7 @@ cd AstraRAG-AI
 Copy-Item .env.example .env
 ```
 
-Open `.env` and set `GROQ_API_KEY`. The default model and local Qdrant settings are already provided in `.env.example`.
+For generated answers only, set `GROQ_API_KEY` in `.env`. The default model and local Qdrant settings are already provided in `.env.example`.
 
 ### 2. Install Python dependencies
 
@@ -93,13 +93,13 @@ The browser upload path is idempotent per filename and file content: re-uploadin
 
 ## Tests
 
-Run the unit suite:
+Run the backend suite from the project root:
 
 ```powershell
-uv run pytest tests/unit -q
+uv run pytest tests -q
 ```
 
-Some legacy integration and end-to-end tests still depend on Docker/Testcontainers and older API assumptions. They should not be treated as passing until they are updated and run in a working Docker environment.
+Integration tests use temporary local Qdrant storage, real FastEmbed models and a simulated chat provider. The PDF test exercises the lightweight text path. To run the browser test from `rag-ui`, run `npm ci`, `npm run build`, `npx playwright install chromium` and `npx playwright test`. This uses the production build with simulated API responses.
 
 ## Retrieval evaluation (Phase 2)
 
@@ -184,14 +184,16 @@ Open http://127.0.0.1:8000. The Compose configuration binds only to loopback and
 
 For private remote hosting, set a strong unique `ASTRA_ACCESS_PASSWORD` in `.env` (username `astra`) and configure HTTPS before exposing the service. HTTP Basic authentication protects the UI and API, except the liveness endpoint. It is not a multi-user account system. Never expose the unauthenticated API directly to the internet. No paid hosting or API plan is required for local use; free-tier quotas still apply.
 
-GitHub Actions runs backend unit tests, the frontend build and a Docker startup smoke test. Check the latest workflow result before treating a container build as verified.
+GitHub Actions runs the backend suite, production UI build, Chromium test and Docker smoke test. The container check uploads a sample PDF and searches it using local embeddings.
 
-## Known limitations / next steps
+## Choosing a workflow
 
-- Add dedicated API and frontend automated tests for upload, streaming, and citation rendering.
-- Modernize legacy integration and end-to-end tests.
-- Verify the production container and its full ingestion/chat workflow.
-- Add authentication, persistent chat history, and deployment only when needed.
+- **Local passage search** ranks up to three passages for the current question using dense and BM25 retrieval. It works without Groq and returns excerpts even if relevance is weak. The first upload creates the collection from the embedding dimension.
+- **Groq** sends conversation and retrieved text to the configured provider for generation. Switching models clears the conversation after confirmation. Use only data you are permitted to share.
+- **Inspect passage** looks up a chunk ID and filename in the current index and highlights page discrepancies. An existing passage alone cannot establish that a claim is supported.
+- **Save last 20 exchanges** stores plain text in this browser profile. It is off by default. Uncheck to remove saved history or use Clear chat to reset the conversation. Avoid saving on shared machines.
+- **PDF modes** use Docling by default. Set `ASTRA_PDF_MODE=text` for lightweight extraction of selectable text with PDFium. This mode skips OCR and complex layout analysis. Restart the server after changing settings.
+- **Privacy** uses a single shared index. Keep it private. Everyone with instance access can read indexed passages. The API accepts alternating user and assistant text ending in a user message. System and tool messages are server-managed.
 
 ## License
 

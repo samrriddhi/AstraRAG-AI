@@ -9,7 +9,8 @@ async def test_hybrid_search_pipeline(docs: list[str], agent):
 
     formatted_docs = [f"<CONTENT>\n{doc}\n</CONTENT>" for doc in docs]
 
-    assert result in formatted_docs
+    assert any(doc in result for doc in formatted_docs)
+    assert '<SOURCE>test.pdf</SOURCE>' in result
 
 async def test_semantic_search_pipeline(docs: list[str], agent):
     result = await agent._semantic_search_pipeline(
@@ -19,7 +20,8 @@ async def test_semantic_search_pipeline(docs: list[str], agent):
 
     formatted_docs = [f"<CONTENT>\n{doc}\n</CONTENT>" for doc in docs]
 
-    assert result in formatted_docs
+    assert any(doc in result for doc in formatted_docs)
+    assert '<SOURCE>test.pdf</SOURCE>' in result
 
 async def test_keyword_search_pipeline(docs: list[str], agent):
     result = await agent._keyword_search_pipeline(
@@ -29,14 +31,16 @@ async def test_keyword_search_pipeline(docs: list[str], agent):
 
     formatted_docs = [f"<CONTENT>\n{doc}\n</CONTENT>" for doc in docs]
 
-    assert result in formatted_docs
+    assert any(doc in result for doc in formatted_docs)
+    assert '<SOURCE>test.pdf</SOURCE>' in result
 
 async def test_execute(docs: list[str], agent):
     result = await agent.execute("keyword_search", keywords=["dog", "name", "Lua"])
 
     formatted_docs = [f"<CONTENT>\n{doc}\n</CONTENT>" for doc in docs]
 
-    assert result in formatted_docs
+    assert any(doc in result for doc in formatted_docs)
+    assert '<SOURCE>test.pdf</SOURCE>' in result
 
 
 async def test_generate(docs: list[str], agent):
@@ -58,4 +62,4 @@ async def test_generate(docs: list[str], agent):
 
     formatted_docs = [f"<CONTENT>\n{doc}\n</CONTENT>" for doc in docs]
 
-    assert messages[-1]["content"] in formatted_docs
+    assert any(doc in messages[-1]["content"] for doc in formatted_docs)

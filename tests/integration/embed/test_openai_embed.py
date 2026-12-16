@@ -3,5 +3,5 @@ async def test_openai_embed(openai_embed):
 
     assert isinstance(response, list)
     assert isinstance(response[0], float)
-    assert len(response) == 1536
+    assert len(response) == 384
 
